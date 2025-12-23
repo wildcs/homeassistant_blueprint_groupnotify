@@ -1,0 +1,124 @@
+blueprint:
+  name: Benachrichtigungs-Zentrale
+  description: Sendet Nachrichten an gewählte Gruppen + Zusatzgeräte.
+  domain: script
+  input:
+    # --- Feste Gruppen-Definition ---
+    group_admin:
+      name: "Gruppe: Admin"
+      default: { device_id: [], entity_id: [] }
+      selector:
+        target: {}
+    group_eltern:
+      name: "Gruppe: Eltern"
+      default: { device_id: [], entity_id: [] }
+      selector:
+        target: {}
+    group_kinder:
+      name: "Gruppe: Kinder"
+      default: { device_id: [], entity_id: [] }
+      selector:
+        target: {}
+
+fields:
+  # --- Parameter für die Automation ---
+  target_groups:
+    name: Zielgruppen
+    description: Wähle eine oder mehrere Gruppen.
+    default: []
+    selector:
+      select:
+        multiple: true
+        options:
+          - label: "Administratoren"
+            value: "admin"
+          - label: "Eltern"
+            value: "eltern"
+          - label: "Kinder"
+            value: "kinder"
+  additional_targets:
+    name: Zusätzliche Empfänger
+    description: Optionale Einzelgeräte.
+    default: { device_id: [], entity_id: [] }
+    selector:
+      target: {}
+  title:
+    name: Titel
+    description: "Überschrift der Benachrichtigung"
+    example: "Waschmaschine"
+    selector:
+      text: {}
+  message:
+    name: Nachricht
+    description: "Der Inhalt der Nachricht (unterstützt Template-Variablen)"
+    example: "Die Wäsche ist fertig."
+    selector:
+      text:
+        multiline: true
+  priority_level:
+    name: Priorität
+    default: "normal"
+    selector:
+      select:
+        options:
+          - label: "Normal"
+            value: "normal"
+          - label: "Hoch (Sofort)"
+            value: "high"
+          - label: "Kritisch (Alarm)"
+            value: "critical"
+
+mode: parallel
+
+sequence:
+  - variables:
+      grp_admin: !input group_admin
+      grp_eltern: !input group_eltern
+      grp_kinder: !input group_kinder
+      selected_groups: "{{ target_groups }}"
+      extra_targets: "{{ additional_targets }}"
+
+  - service: notify.send_message
+    target: >
+      {# Listen initialisieren #}
+      {% set devices = [] %}
+      {% set entities = [] %}
+
+      {# Gruppen prüfen und addieren #}
+      {% if 'admin' in selected_groups %}
+        {% set devices = devices + grp_admin.get('device_id', []) %}
+        {% set entities = entities + grp_admin.get('entity_id', []) %}
+      {% endif %}
+      {% if 'eltern' in selected_groups %}
+        {% set devices = devices + grp_eltern.get('device_id', []) %}
+        {% set entities = entities + grp_eltern.get('entity_id', []) %}
+      {% endif %}
+      {% if 'kinder' in selected_groups %}
+        {% set devices = devices + grp_kinder.get('device_id', []) %}
+        {% set entities = entities + grp_kinder.get('entity_id', []) %}
+      {% endif %}
+
+      {# Zusatzgeräte addieren #}
+      {% set devices = devices + extra_targets.get('device_id', []) %}
+      {% set entities = entities + extra_targets.get('entity_id', []) %}
+
+      {# Finales Target-Objekt ohne Dubletten #}
+      {{ {
+        "device_id": devices | unique | list,
+        "entity_id": entities | unique | list
+      } }}
+    data:
+      title: "{{ title | default('Home Assistant') }}"
+      message: "{{ message }}"
+      data:
+        priority: "{{ 'high' if priority_level != 'normal' else 'normal' }}"
+        ttl: "{{ 0 if priority_level != 'normal' else 3600 }}"
+        push:
+          sound:
+            name: "{{ 'default' if priority_level == 'critical' else 'none' }}"
+            critical: "{{ 1 if priority_level == 'critical' else 0 }}"
+        interruption-level: >
+          {% if priority_level == 'critical' %} critical
+          {% elif priority_level == 'high' %} time-sensitive
+          {% else %} active
+          {% endif %}
